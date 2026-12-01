@@ -1,0 +1,23 @@
+{
+  "excess_coverage_days": 180,
+  "aging_threshold_days": 365,
+  "forecast_spike_pct": 0.25,
+  "stale_source_days": 7,
+  "ordering_cost_per_po": 150,
+  "holding_cost_pct": 0.2,
+  "service_level": 0.95,
+  "z": 1.65,
+  "working_days_per_year": 250,
+  "priority_order": [
+    "Critical",
+    "High",
+    "Medium",
+    "Monitor"
+  ],
+  "formulas": {
+    "inventory_position": "on_hand + confirmed_open_po + open_work_order - backorder",
+    "days_of_supply": "on_hand / (weekly_forecast / 7)",
+    "projected_inventory_at_receipt": "on_hand - demand_until_receipt",
+    "suggested_qty": "max(0, safety_stock + demand_during_lead_time - projected_inventory_at_receipt), round up to lot size"
+  }
+}
