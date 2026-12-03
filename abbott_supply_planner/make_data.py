@@ -82,7 +82,24 @@ STD_COST = {  # fictional standard cost per unit (USD)
     "SH-301": 6500, "SH-302": 6500, "SH-303": 6500, "SH-304": 1500, "SH-401": 2800,
     "SH-402": 2800, "SH-501": 6000, "SH-601": 9500, "SH-701": 350, "SH-702": 600,
 }
-WEEKS = {"week_01": (D(2026, 11, 30), W1), "week_02": (D(2026, 12, 7), W2)}
+W3 = {  # Dec 14: the planner approved the agent's recommendations last week and the emails went out
+    "SH-101": dict(oh=680, ss=300, age=74, f=118, pf=118, bo=None, po=("4500101", 400, D(2026,12,21), D(2026,12,21), "", "In transit", 400), wo=None, s="Normal supply"),
+    "SH-102": dict(oh=700, ss=200, age=5, f=155, pf=155, bo=None, po=("4500152", 1000, D(2026,12,28), D(2026,12,28), "", "Not shipped", 0), wo=None, s="RESOLVED: supplier expedited PO 4500102, backorder filled, new PO for suggested qty placed"),
+    "SH-103": dict(oh=560, ss=300, age=3, f=70, pf=70, bo=None, po=("4500153", 300, D(2027,1,4), D(2027,1,4), "", "Not shipped", 0), wo=None, s="RESOLVED: receipt pulled in to Dec 11, next PO placed"),
+    "SH-201": dict(oh=500, ss=150, age=3, f=82, pf=82, bo=None, po=("4500251", 650, D(2027,1,11), D(2027,1,11), "", "Not shipped", 0), wo=None, s="RESOLVED: supplier air-freighted PO 4500201 (arrived Dec 11), new PO placed"),
+    "SH-202": dict(oh=520, ss=100, age=2, f=60, pf=60, bo=None, po=None, wo=None, s="RESOLVED: work order for suggested qty released and completed Dec 12"),
+    "SH-301": dict(oh=520, ss=150, age=69, f=95, pf=135, bo=None, po=("4500301", 300, D(2026,12,28), D(2026,12,28), "", "Not shipped", 0), wo=None, s="RESOLVED: commercial team confirmed spike was a one-time order; forecast back to normal"),
+    "SH-302": dict(oh=665, ss=150, age=54, f=140, pf=145, bo=None, po=("4500302", 400, D(2027,1,4), D(2027,1,4), "", "Not shipped", 0), wo=None, s="Normal supply"),
+    "SH-303": dict(oh=370, ss=120, age=12, f=60, pf=60, bo=None, po=("4500353", 300, D(2026,12,28), D(2026,12,28), "", "Not shipped", 0), wo=None, s="RESOLVED: reorder placed after reorder-point alert"),
+    "SH-304": dict(oh=220, ss=80, age=44, f=40, pf=40, bo=None, po=("4500304", 150, D(2026,12,28), D(2026,12,28), "", "Not shipped", 0), wo=None, s="Normal supply"),
+    "SH-401": dict(oh=480, ss=200, age=79, f=110, pf=110, bo=None, po=("4500401", 400, D(2026,12,21), D(2026,12,21), "", "Shipped", 400), wo=None, s="RESOLVED: supplier confirmed the 'TBD' date (Dec 21)"),
+    "SH-402": dict(oh=330, ss=120, age=54, f=70, pf=70, bo=None, po=("4500402", 200, D(2026,12,28), D(2026,12,28), "", "Not shipped", 0), wo=None, s="Normal supply"),
+    "SH-501": dict(oh=1250, ss=60, age=424, f=25, pf=25, bo=None, po=None, wo=None, s="Excess / slow-moving: disposition review in progress (takes longer than a week)"),
+    "SH-601": dict(oh=80, ss=20, age=104, f=10, pf=10, bo=None, po=("4500601", 50, D(2027,1,18), D(2027,1,18), "", "Not shipped", 0), wo=None, s="Normal supply"),
+    "SH-701": dict(oh=1000, ss=250, age=9, f=200, pf=200, bo=None, po=None, wo=("WO-88711", 600, 0, D(2026,12,22)), s="Normal supply (covered by work order)"),
+    "SH-702": dict(oh=480, ss=250, age=2, f=160, pf=165, bo=None, po=None, wo=("WO-88712", 400, 0, D(2026,12,23)), s="RESOLVED: work order accelerated to Dec 12, next work order scheduled"),
+}
+WEEKS = {"week_01": (D(2026, 11, 30), W1), "week_02": (D(2026, 12, 7), W2), "week_03": (D(2026, 12, 14), W3)}
 LEAD_FIX_WEEK2 = {"SH-304": 35}
 
 def erp_date(d):  # SAP-style YYYYMMDD text
@@ -106,7 +123,7 @@ for wk, (asof, S) in WEEKS.items():
     for i, m in enumerate(MASTER):
         sku, desc, fam, site, moq, lot, appr, lead, sup, uom = m
         s = S[sku]
-        if wk == "week_02" and sku in LEAD_FIX_WEEK2:
+        if wk != "week_01" and sku in LEAD_FIX_WEEK2:
             lead = LEAD_FIX_WEEK2[sku]
         inv.append({"MATNR": sku, "WERKS": site, "LABST": s["oh"], "EISBE": s["ss"], "MEINS": uom,
                     "LAST_COUNT_DT": erp_date(asof - timedelta(days=3)), "INV_AGE_DAYS": s["age"]})

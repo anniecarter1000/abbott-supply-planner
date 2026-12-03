@@ -17,7 +17,7 @@ from pipeline import RULES, load_local, run_week, weekly_projection  # noqa: E40
 st.set_page_config(page_title="Supply Planner Exception Agent", page_icon="📦", layout="wide")
 
 BASE = os.path.dirname(__file__)
-WEEKS = {"week_01": "2026-11-30", "week_02": "2026-12-07"}
+WEEKS = {"week_01": "2026-11-30", "week_02": "2026-12-07", "week_03": "2026-12-14"}
 COLORS = {"Critical": "#b42318", "High": "#c4320a", "Data issue": "#667085", "Medium": "#b54708",
           "Monitor": "#475467", "OK": "#027a48"}
 BG = {"Critical": "#fee4e2", "High": "#fef0c7", "Data issue": "#eaecf0", "Medium": "#fef7c3",
@@ -35,8 +35,8 @@ def load_sheets(cfg_week):
 
 @st.cache_data(ttl=60, show_spinner=False)
 def run(week, live):
-    if live:
-        cfg = json.load(open(os.path.join(BASE, "sheets_config.json")))
+    cfg = json.load(open(os.path.join(BASE, "sheets_config.json"))) if live else {}
+    if week in cfg:
         erp, fc, mfg = load_sheets(cfg[week])
         source = "Google Sheets (live)"
     else:
@@ -50,7 +50,7 @@ def fmt_date(x):
     return "" if pd.isna(x) else pd.Timestamp(x).strftime("%b %d")
 
 
-# ---------------- email drafts (template; the Custom GPT writes the polished version) ----------------
+# ---------------- email drafts (template; the ChatGPT plugin writes the polished version) ----------------
 def supplier_email(r):
     need = fmt_date(r.stockout_date) or "the earliest possible date"
     return (f"Subject: Expedite request - {r.sku}, PO {r.po_number}\n\n"
@@ -62,12 +62,18 @@ def supplier_email(r):
             f"Thank you,\n[Planner Name]\nProduction Planner II, Abbott\n\nDRAFT - planner review required. Not sent.")
 
 
+def short_action(r):
+    first = str(r.recommendation).split(";")[0].split(".")[0].strip()
+    qty = f" (suggested qty {int(r.suggested_qty)})" if pd.notna(r.suggested_qty) and r.suggested_qty else ""
+    return first + qty
+
+
 def internal_email(r):
     return (f"Subject: Supply risk - {r.sku} ({r.priority}) - decision needed\n\n"
             f"Hi team,\n\n{r.sku} ({r.description}) is flagged: {r.exceptions}.\n"
             f"Evidence: {r.evidence}.\n\n"
             f"Requested decision: can we prioritize the build or approve an internal transfer to cover demand "
-            f"before {fmt_date(r.stockout_date) or 'the next receipt'}? Suggested action: {r.recommendation}.\n\n"
+            f"before {fmt_date(r.stockout_date) or 'the next receipt'}? Suggested action: {short_action(r)}.\n\n"
             f"Thanks,\n[Planner Name]\n\nDRAFT - planner review required. Not sent.")
 
 
@@ -94,6 +100,17 @@ except Exception as e:  # live sheets unreachable -> fall back to local files
 
 if "decisions" not in st.session_state:
     st.session_state.decisions = []
+if "drafts" not in st.session_state:  # survives page switches (widget values do not)
+    st.session_state.drafts = {}
+
+weeks = list(WEEKS)
+prev_week = weeks[weeks.index(week) - 1] if weeks.index(week) > 0 else None
+prev_res = None
+if prev_week:
+    try:
+        prev_res = run(prev_week, live)[2]
+    except Exception:
+        prev_res = run(prev_week, False)[2]
 
 st.title("Supply Planner Exception Agent")
 st.caption(f"Production Planner II · Abbott (synthetic data) · Source: {source} · Last run {ran_at}")
@@ -104,15 +121,29 @@ if page.startswith("1"):
         st.error(f"⚠ {len(issues)} data-quality issue(s): these SKUs are blocked from recommendations until fixed.")
     else:
         st.success("✔ All source data passed validation.")
-    has = lambda f: int(res.exceptions.str.contains(f, regex=False).sum())
+    has = lambda f, d=res: int(d.exceptions.str.contains(f, regex=False).sum())
+    if prev_res is not None:
+        ok_now, ok_prev = int((res.priority == "OK").sum()), int((prev_res.priority == "OK").sum())
+        st.markdown(f"<div style='background:{BG['OK']};border-left:6px solid {COLORS['OK']};padding:10px;border-radius:8px;margin-bottom:8px'>"
+                    f"<b style='color:{COLORS['OK']}'>{ok_now} of {len(res)} SKUs OK</b> "
+                    f"({ok_now - ok_prev:+d} vs {prev_week.replace('_', ' ')})</div>", unsafe_allow_html=True)
     cols = st.columns(7)
     kpis = [("Stockout risks", has("Stockout risk"), "Critical"), ("Late POs", has("Late PO"), "Critical"),
             ("Backorders", has("Current backorder"), "High"), ("Reorder now", has("Reorder point"), "High"),
             ("Safety-stock risks", has("Safety-stock"), "Medium"), ("Forecast spikes", has("Forecast spike"), "Medium"),
             ("Excess items", has("Excess"), "Monitor")]
+    flag_of = {"Stockout risks": "Stockout risk", "Late POs": "Late PO", "Backorders": "Current backorder",
+               "Reorder now": "Reorder point", "Safety-stock risks": "Safety-stock", "Forecast spikes": "Forecast spike",
+               "Excess items": "Excess"}
     for c, (label, v, p) in zip(cols, kpis):
+        if v == 0:
+            p = "OK"  # zero exceptions shows green
+        delta = ""
+        if prev_res is not None:
+            dv = v - has(flag_of[label], prev_res)
+            delta = f"<div style='font-size:12px;color:#344054'>{'▼' if dv < 0 else '▲' if dv > 0 else '='} {abs(dv)} vs last week</div>"
         c.markdown(f"<div style='background:{BG[p]};border-left:6px solid {COLORS[p]};padding:10px;border-radius:8px'>"
-                   f"<div style='font-size:13px;color:#344054'>{label}</div><div style='font-size:28px;font-weight:700;color:{COLORS[p]}'>{v}</div></div>",
+                   f"<div style='font-size:13px;color:#344054'>{label}</div><div style='font-size:28px;font-weight:700;color:{COLORS[p]}'>{v}</div>{delta}</div>",
                    unsafe_allow_html=True)
     st.subheader("Exceptions this week")
     f1, f2, f3 = st.columns(3)
@@ -133,7 +164,7 @@ if page.startswith("1"):
     if len(issues):
         st.subheader("Data-quality issues")
         st.dataframe(issues, hide_index=True, width="stretch")
-    st.download_button("⬇ Download exception report (CSV) for the Custom GPT", res.to_csv(index=False).encode(),
+    st.download_button("⬇ Download exception report (CSV) for the ChatGPT plugin", res.to_csv(index=False).encode(),
                        f"exception_report_{week}.csv", "text/csv")
 
 # ======================= PAGE 2 =======================
@@ -215,22 +246,68 @@ elif page.startswith("2"):
 # ======================= PAGE 3 =======================
 else:
     st.subheader("Draft emails (never sent automatically)")
+    st.caption("Workflow: download the CSV on page 1 → ask the ChatGPT plugin to draft the email → paste it here → "
+               "edit → record the decision → send it yourself from Outlook. The paste step is the human-in-the-loop check.")
     esc = res[res.exceptions.str.contains("Stockout|Late PO|backorder", regex=True)]
     if esc.empty:
-        st.info("No exceptions need an escalation email this week.")
+        st.success("✔ No exceptions need an escalation email this week.")
+        if prev_res is not None:
+            was = prev_res[prev_res.exceptions.str.contains("Stockout|Late PO|backorder", regex=True)]
+            if len(was):
+                st.markdown(f"**Resolved since {prev_week.replace('_', ' ')}:** " + ", ".join(
+                    f"{x.sku} (was {x.priority})" for _, x in was.iterrows()))
+
+    def keep(k):  # copy widget value into persistent storage
+        st.session_state.drafts[k] = st.session_state[k]
+
     for _, r in esc.iterrows():
-        with st.expander(f"{r.priority} · {r.sku} · {r.exceptions}"):
+        logged = any(d["week"] == week and d["sku"] == r.sku and d.get("final_email") for d in st.session_state.decisions)
+        with st.expander(f"{'✅ ' if logged else ''}{r.priority} · {r.sku} · {r.exceptions}"):
             kinds = []
             if "Late PO" in r.exceptions and pd.notna(r.po_number):
                 kinds.append(("Supplier expedite request", supplier_email(r)))
             kinds.append(("Internal escalation", internal_email(r)))
-            for title, body in kinds:
-                st.markdown(f"**{title}**")
-                st.text_area("Edit before sending manually", body, height=230, key=f"{title}_{r.sku}")
+            title = st.radio("Email type", [k[0] for k in kinds], horizontal=True, key=f"type_{week}_{r.sku}")
+            template = dict(kinds)[title]
+            base = f"{week}_{r.sku}_{title}"
+            left, right = st.columns(2)
+            with left:
+                st.markdown("**1 · Template draft (from the code)**")
+                k = f"tpl_{base}"
+                st.text_area("Template", st.session_state.drafts.get(k, template), height=300, key=k,
+                             on_change=keep, args=(k,), label_visibility="collapsed")
+            with right:
+                st.markdown("**2 · Paste the ChatGPT plugin draft**")
+                k2 = f"gpt_{base}"
+                st.text_area("Plugin draft", st.session_state.drafts.get(k2, ""), height=300, key=k2,
+                             on_change=keep, args=(k2,), label_visibility="collapsed",
+                             placeholder="Paste the plugin's email here, then edit it.")
+            pasted = st.session_state.drafts.get(k2, "").strip()
+            final = pasted or st.session_state.drafts.get(k, template)
+            st.caption("Final email = the plugin draft if pasted, otherwise the template.")
+            if pasted and str(r.sku) not in pasted:
+                st.warning(f"Check: the pasted draft does not mention {r.sku}. Make sure it is for the right SKU.")
+            c1, c2, c3 = st.columns([2, 2, 1])
+            dec = c1.selectbox("Decision", ["Approve & send manually", "Edit", "Reject", "Needs Investigation"], key=f"dec3_{base}")
+            owner = c2.text_input("Follow-up owner", value="Annie", key=f"own3_{base}")
+            why = st.text_input("Rationale (required for Edit / Reject)", key=f"why3_{base}")
+            if c3.button("Log", key=f"log3_{base}", type="primary"):
+                if dec in ("Edit", "Reject") and not why.strip():
+                    st.error("Rationale is required for Edit or Reject.")
+                else:
+                    st.session_state.decisions.append({"week": week, "sku": r.sku, "priority": r.priority, "decision": dec,
+                                                       "rationale": why, "owner": owner, "email_type": title,
+                                                       "email_source": "ChatGPT plugin" if pasted else "Template",
+                                                       "final_email": final,
+                                                       "timestamp": datetime.now().strftime("%Y-%m-%d %H:%M")})
+                    st.success("Logged. Send it yourself from Outlook. Nothing is sent from this app.")
+                    st.rerun()
+
     st.subheader("Decision log")
     log = pd.DataFrame(st.session_state.decisions)
     if log.empty:
-        st.caption("No decisions yet. Record them on page 2.")
+        st.caption("No decisions yet. Record them here or on page 2.")
     else:
-        st.dataframe(log, hide_index=True, width="stretch")
+        st.dataframe(log, hide_index=True, width="stretch",
+                     column_config={"final_email": st.column_config.TextColumn("final_email", width="medium")})
         st.download_button("⬇ Download decision log (CSV)", log.to_csv(index=False).encode(), f"decision_log_{week}.csv", "text/csv")
